@@ -19,6 +19,7 @@ use scu_platform::hotplug::spawn_macos_disk_activity_listener;
 use scu_platform::surface::run_safe_surface_read_for_device;
 use scu_platform::HostStorageBackend;
 use scu_store::Store;
+#[cfg(desktop)]
 use tauri::tray::TrayIconBuilder;
 use tauri::{Manager, State};
 use uuid::Uuid;
@@ -407,6 +408,7 @@ fn export_report(
     })
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
@@ -448,15 +450,18 @@ pub fn run() {
 
             app.manage(app_state);
 
-            let _tray = TrayIconBuilder::new()
-                .tooltip("Storage Check Up")
-                .on_tray_icon_event(|tray, _| {
-                    if let Some(window) = tray.app_handle().get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    }
-                })
-                .build(app)?;
+            #[cfg(desktop)]
+            {
+                let _tray = TrayIconBuilder::new()
+                    .tooltip("Storage Check Up")
+                    .on_tray_icon_event(|tray, _| {
+                        if let Some(window) = tray.app_handle().get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    })
+                    .build(app)?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
