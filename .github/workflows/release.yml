@@ -150,7 +150,8 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
 
-      - uses: taiki-e/install-action@cargo-tauri
+      - name: Install cargo-tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
 
       - name: Build frontend UI
         run: |
