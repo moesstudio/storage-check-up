@@ -150,6 +150,8 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
 
+      - uses: taiki-e/install-action@cargo-tauri
+
       - name: Build frontend UI
         run: |
           npm --prefix apps/tauri/ui ci
@@ -158,8 +160,8 @@ jobs:
       - name: Build Android APK
         working-directory: apps/tauri
         run: |
-          npx --yes @tauri-apps/cli@2 android init --ci
-          npx --yes @tauri-apps/cli@2 android build --apk
+          cargo tauri android init --ci
+          cargo tauri android build --apk
           cp src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk "../../storage-check-up-android-universal.apk" || \
           cp src-tauri/gen/android/app/build/outputs/apk/universal/releaseUnsigned/*.apk "../../storage-check-up-android-universal.apk"
 
