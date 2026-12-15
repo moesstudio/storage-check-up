@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Storage Check Up — Cross-Platform Rust Disk Health &amp; S.M.A.R.T. Monitor</title>
+    <meta
+      name="description"
+      content="Know why a drive is failing before it fails—across macOS, Windows, Linux, and your phone. Transparent S.M.A.R.T. scoring, dark-mode UI, and instant webhooks."
+    />
+    <link rel="icon" type="image/png" href="assets/app-icon.png" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --color-bg: #0B0F14;
+        --color-surface: #131A22;
+        --color-surface-elevated: #1B2430;
+        --color-border: #2A3646;
+        --color-text: #F3F6FA;
+        --color-text-muted: #9FB0C3;
+        --color-accent: #10B981;
+        --color-accent-hover: #059669;
+        --color-on-accent: #052E22;
+        --color-info: #38BDF8;
+        --radius-md: 10px;
+        --radius-lg: 14px;
+        --radius-pill: 999px;
+        --font-sans: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--color-bg);
+        color: var(--color-text);
+        font-family: var(--font-sans);
+        line-height: 1.6;
+      }
+      a { color: inherit; text-decoration: none; }
+      .container { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+      header {
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-surface);
+        position: sticky;
+        top: 0;
+        z-index: 20;
+      }
+      .nav {
+        height: 64px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+      .brand img { width: 32px; height: 32px; border-radius: 8px; }
+      .nav-links { display: flex; align-items: center; gap: 20px; font-size: 14px; color: var(--color-text-muted); }
+      .nav-links a:hover { color: var(--color-text); }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 12px 20px;
+        border-radius: var(--radius-md);
+        font-weight: 600;
+        font-size: 14px;
+        cursor: pointer;
+        border: 1px solid transparent;
+      }
+      .btn-primary { background: var(--color-accent); color: var(--color-on-accent); }
+      .btn-primary:hover { background: var(--color-accent-hover); }
+      .btn-secondary {
+        background: var(--color-surface-elevated);
+        color: var(--color-text);
+        border-color: var(--color-border);
+      }
+      section { padding: 64px 0; border-bottom: 1px solid var(--color-border); }
+      .hero { text-align: center; padding-top: 72px; }
+      .pill {
+        display: inline-block;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--color-accent);
+        background: var(--color-surface);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-pill);
+        padding: 4px 12px;
+        margin-bottom: 16px;
+      }
+      h1 { font-size: clamp(30px, 5vw, 48px); line-height: 1.15; margin: 0 auto 16px; max-width: 820px; }
+      h2 { font-size: 28px; line-height: 1.25; margin: 0 0 12px; }
+      .lead { color: var(--color-text-muted); font-size: 17px; max-width: 680px; margin: 0 auto 28px; }
+      .hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 40px; }
+      .screenshot {
+        width: 100%;
+        border-radius: var(--radius-lg);
+        border: 1px solid var(--color-border);
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+      }
+      .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+      .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
+      .card {
+        background: var(--color-surface);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-lg);
+        padding: 24px;
+      }
+      .card h3 { margin: 0 0 8px; font-size: 17px; }
+      .card p, .card li { color: var(--color-text-muted); font-size: 14px; margin: 0; }
+      .price { font-family: var(--font-mono); font-size: 28px; font-weight: 700; margin: 12px 0; color: var(--color-accent); }
+      .card ul { padding-left: 18px; margin: 16px 0 0; display: grid; gap: 8px; }
+      .step-num { font-family: var(--font-mono); color: var(--color-accent); font-size: 13px; font-weight: 700; margin-bottom: 8px; }
+      footer { padding: 36px 0; color: var(--color-text-muted); font-size: 13px; }
+      .footer-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; }
+      @media (max-width: 640px) { .nav-links { display: none; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="container nav">
+        <a href="#" class="brand">
+          <img src="assets/app-icon.png" alt="Storage Check Up icon" />
+          <span>Storage Check Up</span>
+        </a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#problem">Why</a>
+          <a href="#features">Features</a>
+          <a href="#pricing">Pricing</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+        <a href="#download" class="btn btn-primary">Download Free</a>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero" id="download">
+        <div class="container">
+          <span class="pill">MIT Open Source • Rust + Tauri 2.0 • &lt;0.1% Idle CPU</span>
+          <h1>Know why a drive is failing before it fails—across Mac, Windows, Linux, and your phone.</h1>
+          <p class="lead">
+            Storage Check Up turns cryptic S.M.A.R.T. hex counters into a calm, transparent Health % breakdown and sends instant alerts to Discord, ntfy, email, or your mobile companion.
+          </p>
+          <div class="hero-actions">
+            <a href="#pricing" class="btn btn-primary">Download Free (macOS • Windows • Linux)</a>
+            <a href="#features" class="btn btn-secondary">Explore Features</a>
+          </div>
+          <img
+            src="assets/dashboard-preview.png"
+            alt="Storage Check Up dark-mode dashboard showing drive health gauges, deduction breakdown, and temperature pill"
+            class="screenshot"
+          />
+        </div>
+      </section>
+
+      <section id="problem">
+        <div class="container">
+          <h2>Built to replace 1990s disk spreadsheets</h2>
+          <p class="lead" style="margin-left:0">
+            Monitoring storage shouldn't require decoding raw hex values or buying separate per-PC Windows tools.
+          </p>
+          <div class="grid-2">
+            <div class="card">
+              <h3>Opaque percentages &amp; cluttered UIs</h3>
+              <p>Legacy utilities pack dozens of raw registers onto every screen without explaining why a drive dropped from 100% to 86%.</p>
+            </div>
+            <div class="card">
+              <h3>Fragmented across operating systems</h3>
+              <p>Macs, Linux servers, Windows workstations, and mobile phones rarely share one unified monitor or modern alert pipeline.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="container">
+          <h2>How it works</h2>
+          <div class="grid-3" style="margin-top:24px">
+            <div class="card">
+              <div class="step-num">01 / DISCOVER</div>
+              <h3>Event-driven Rust telemetry</h3>
+              <p>Detects NVMe, SATA, and USB drives automatically while respecting sleeping HDD standby states.</p>
+            </div>
+            <div class="card">
+              <div class="step-num">02 / DIAGNOSE</div>
+              <h3>Transparent Health % math</h3>
+              <p>Open "Why this score?" to inspect exact point deductions (e.g., -14 pts from 4 pending sectors) in plain language.</p>
+            </div>
+            <div class="card">
+              <div class="step-num">03 / PROTECT</div>
+              <h3>Safe tests &amp; mobile alerts</h3>
+              <p>Run non-destructive read verification, pair your phone via QR code, and export serial-masked reports.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="features">
+        <div class="container">
+          <h2>Designed for clarity and safety</h2>
+          <div class="grid-3" style="margin-top:24px">
+            <div class="card">
+              <h3>Transparent Health % Breakdown</h3>
+              <p>See exact point deductions per S.M.A.R.T. attribute instead of guessing behind a black-box percentage.</p>
+            </div>
+            <div class="card">
+              <h3>Dark-Mode Progressive Disclosure</h3>
+              <p>Clean Health &amp; Thermal gauges up front; expandable raw hex tables and 10,000-block sector maps when needed.</p>
+            </div>
+            <div class="card">
+              <h3>QR-Paired Mobile Companion</h3>
+              <p>Mirror live desktop fleet health and alerts over encrypted HTTPS/WSS links, plus safe local mobile I/O checks.</p>
+            </div>
+            <div class="card">
+              <h3>Modern Alert Webhooks</h3>
+              <p>Native Discord, Slack, Telegram, ntfy, Resend email, and HMAC-signed JSON alerts with 15-minute cooldowns.</p>
+            </div>
+            <div class="card">
+              <h3>3-Layer Write Safety Guards</h3>
+              <p>Destructive surface checks refuse boot volumes, block remote triggers, and require typing the drive's last 4 serial chars.</p>
+            </div>
+            <div class="card">
+              <h3>Masked Diagnostic Exports</h3>
+              <p>Save HTML, JSON, CSV, or TXT snapshots with serial numbers automatically redacted to ****XXXX.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="pricing">
+        <div class="container">
+          <h2>Simple, predictable pricing</h2>
+          <p class="lead" style="margin-left:0">Local monitoring is free and MIT open source forever. Upgrade only for multi-host fleet sync and cloud alerts.</p>
+          <div class="grid-3">
+            <div class="card">
+              <h3>Personal</h3>
+              <div class="price">$0</div>
+              <p>For everyday Mac, Windows &amp; Linux users.</p>
+              <ul>
+                <li>Unlimited local drives</li>
+                <li>Transparent Health % breakdown</li>
+                <li>Safe Read Check &amp; masked exports</li>
+              </ul>
+            </div>
+            <div class="card" style="border-color: var(--color-accent)">
+              <h3>Homelab &amp; Fleet</h3>
+              <div class="price">$6/mo</div>
+              <p>Or $60/yr (2 months free). Up to 10 remote nodes.</p>
+              <ul>
+                <li>Encrypted mobile QR companion</li>
+                <li>Discord, Slack, Telegram, ntfy &amp; email</li>
+                <li>One-click cancel anytime</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>Team / IT Admin</h3>
+              <div class="price">$19/mo</div>
+              <p>Or $190/yr (2 months free). Unlimited nodes.</p>
+              <ul>
+                <li>Unlimited fleet hosts</li>
+                <li>HMAC-signed JSON audit webhooks</li>
+                <li>Priority email support</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="faq">
+        <div class="container">
+          <h2>Frequently asked questions</h2>
+          <div class="grid-2" style="margin-top:24px">
+            <div class="card">
+              <h3>Does it spin up sleeping HDDs?</h3>
+              <p>No. The Rust sampler uses event-driven OS hotplug listeners and avoids waking standby drives.</p>
+            </div>
+            <div class="card">
+              <h3>Why does my USB drive hide S.M.A.R.T.?</h3>
+              <p>Many USB bridge chips block S.M.A.R.T. pass-through. Storage Check Up explains the bridge limitation clearly while showing capacity and mount status.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="container footer-row">
+        <span>Storage Check Up • Copyright (c) 2026 Mustamar • MIT License</span>
+        <span>
+          <a href="privacy.html">Privacy</a> • <a href="terms.html">Terms</a>
+        </span>
+      </div>
+    </footer>
+  </body>
+</html>
