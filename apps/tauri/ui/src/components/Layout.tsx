@@ -91,7 +91,7 @@ export function Layout({
 
   const sidebarBody = (
     <div className="flex flex-col h-full">
-      <div className="px-4 h-[56px] flex items-center justify-between border-b border-[var(--color-border)] shrink-0">
+      <div className="px-4 min-h-[56px] pt-[max(env(safe-area-inset-top),28px)] lg:pt-0 py-2 lg:py-0 flex items-center justify-between border-b border-[var(--color-border)] shrink-0">
         <button
           type="button"
           onClick={() => {
@@ -240,7 +240,7 @@ export function Layout({
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col pb-20 md:pb-6">
-        <header className="h-[56px] shrink-0 bg-[var(--color-surface)] border-b border-[var(--color-border)] px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
+        <header className="min-h-[56px] pt-[max(env(safe-area-inset-top),28px)] md:pt-0 py-2 md:py-0 shrink-0 bg-[var(--color-surface)] border-b border-[var(--color-border)] px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
