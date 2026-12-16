@@ -163,8 +163,16 @@ jobs:
         run: |
           cargo tauri android init --ci
           cargo tauri android build --apk
-          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk "../../storage-check-up-android-universal.apk" || \
-          cp src-tauri/gen/android/app/build/outputs/apk/universal/releaseUnsigned/*.apk "../../storage-check-up-android-universal.apk"
+          RAW_APK="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)"
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/zipalign" -p -f 4 "$RAW_APK" aligned.apk
+          keytool -genkeypair -v -keystore release.jks -alias release \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android \
+            -dname "CN=Storage Check Up,O=Mustamar,C=ID"
+          "$BUILD_TOOLS/apksigner" sign --ks release.jks --ks-pass pass:android --key-pass pass:android \
+            --out "../../storage-check-up-android-universal.apk" aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose "../../storage-check-up-android-universal.apk"
 
       - uses: actions/upload-artifact@v4
         with:
