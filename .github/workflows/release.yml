@@ -162,6 +162,7 @@ jobs:
         working-directory: apps/tauri
         run: |
           cargo tauri android init --ci
+          cargo tauri icon src-tauri/icons/1024x1024.png
           cargo tauri android build --apk
           RAW_APK="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)"
           BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
