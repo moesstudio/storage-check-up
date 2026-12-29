@@ -13,6 +13,7 @@ pub struct ParsedSmartData {
     pub total_bytes_written: Option<u64>,
     pub in_standby: bool,
     pub supports_smart: bool,
+    pub error_message: Option<String>,
     pub attributes: Vec<SmartAttribute>,
 }
 
@@ -35,20 +36,39 @@ pub fn parse_smartctl_json(
         })
         .unwrap_or(false);
 
-    let msg_standby = val
+    let messages: Vec<(String, String)> = val
         .get("smartctl")
         .and_then(|s| s.get("messages"))
         .and_then(|m| m.as_array())
         .map(|arr| {
-            arr.iter().any(|entry| {
-                entry
-                    .get("string")
-                    .and_then(|s| s.as_str())
-                    .map(|text| text.to_ascii_uppercase().contains("STANDBY"))
-                    .unwrap_or(false)
-            })
+            arr.iter()
+                .filter_map(|entry| {
+                    let text = entry.get("string").and_then(|s| s.as_str())?;
+                    let sev = entry
+                        .get("severity")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    Some((sev, text.trim().to_string()))
+                })
+                .collect()
         })
-        .unwrap_or(false);
+        .unwrap_or_default();
+
+    let msg_standby = messages
+        .iter()
+        .any(|(_, text)| text.to_ascii_uppercase().contains("STANDBY"));
+
+    let error_messages: Vec<String> = messages
+        .iter()
+        .filter(|(sev, _)| sev == "error" || (exit_code & 2) != 0)
+        .map(|(_, text)| text.clone())
+        .collect();
+    let error_message = if !error_messages.is_empty() && !msg_standby {
+        Some(error_messages.join(" | "))
+    } else {
+        None
+    };
 
     let model = val
         .get("model_name")
@@ -79,7 +99,10 @@ pub fn parse_smartctl_json(
         .and_then(|v| v.as_u64())
         .map(|v| v as u32);
 
-    if (exit_code & 2) != 0 || power_mode_standby || msg_standby {
+    // NOTE: smartctl exit code bit 1 (2) means "open failed" (e.g. permission denied,
+    // unknown USB bridge) OR standby. Only treat the device as sleeping when smartctl
+    // explicitly reports STANDBY/SLEEP in power_mode or messages.
+    if power_mode_standby || msg_standby {
         return Some(ParsedSmartData {
             model,
             serial,
@@ -89,6 +112,7 @@ pub fn parse_smartctl_json(
             rotation_rate,
             in_standby: true,
             supports_smart: true,
+            error_message: None,
             ..Default::default()
         });
     }
@@ -301,11 +325,15 @@ pub fn parse_smartctl_json(
         }
     }
 
-    let supports_smart = val
-        .get("smart_support")
-        .and_then(|s| s.get("available"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(!attributes.is_empty() || val.get("smart_status").is_some());
+    let open_failed = (exit_code & 2) != 0 && attributes.is_empty() && model.is_none();
+    let supports_smart = if open_failed {
+        false
+    } else {
+        val.get("smart_support")
+            .and_then(|s| s.get("available"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(!attributes.is_empty() || val.get("smart_status").is_some())
+    };
 
     Some(ParsedSmartData {
         model,
@@ -319,6 +347,7 @@ pub fn parse_smartctl_json(
         total_bytes_written,
         in_standby: false,
         supports_smart,
+        error_message,
         attributes,
     })
 }
@@ -563,5 +592,28 @@ mod tests {
         assert!(parsed.in_standby);
         assert!(parsed.supports_smart);
         assert!(parsed.attributes.is_empty());
+        assert!(parsed.error_message.is_none());
+    }
+
+    #[test]
+    fn does_not_misclassify_permission_denied_exit_2_as_standby() {
+        let json = br#"{
+          "smartctl": {
+            "exit_status": 2,
+            "messages": [
+              { "string": "Smartctl open device: /dev/sda failed: Operation not permitted", "severity": "error" }
+            ]
+          }
+        }"#;
+
+        let parsed = parse_smartctl_json("nas:sda", "2026-12-29T09:00:00Z", json, 2)
+            .expect("should parse error json");
+        assert!(!parsed.in_standby);
+        assert!(!parsed.supports_smart);
+        assert!(parsed
+            .error_message
+            .as_deref()
+            .unwrap_or("")
+            .contains("Operation not permitted"));
     }
 }

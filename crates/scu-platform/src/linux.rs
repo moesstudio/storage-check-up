@@ -11,7 +11,7 @@ use scu_core::models::{
 };
 use scu_core::scoring::evaluate_drive_health;
 
-use crate::smartctl::parse_smartctl_json;
+use crate::smartctl::{parse_smartctl_json, ParsedSmartData};
 
 pub fn local_node() -> RemoteNode {
     let hostname = fs::read_to_string("/etc/hostname")
@@ -32,8 +32,8 @@ pub fn local_node() -> RemoteNode {
     }
 }
 
-/// Linux NAS & desktop discovery using `/sys/block`, `/proc/mounts`, and standby-safe
-/// `smartctl -j -a -n standby` (never spins up sleeping HDDs).
+/// Linux NAS & desktop discovery using `/sys/block`, `/proc/mounts`, and smartctl JSON
+/// (uses `-n standby` only on rotational HDDs, with automatic `-d sat` / `-d nvme` fallback).
 pub fn discover_linux_drives() -> Vec<(DriveSummary, DriveHardwareInfo, Vec<SmartAttribute>)> {
     let now_str = Utc::now().to_rfc3339();
     let node = local_node();
@@ -65,10 +65,14 @@ pub fn discover_linux_drives() -> Vec<(DriveSummary, DriveHardwareInfo, Vec<Smar
         let is_usb = fs::canonicalize(&sys_path)
             .map(|p| p.to_string_lossy().contains("/usb"))
             .unwrap_or(false);
+        let is_nvme = name.starts_with("nvme");
+        let is_rotational = read_sys_file(&sys_path.join("queue/rotational"))
+            .map(|s| s == "1")
+            .unwrap_or(false);
 
         let mut interface = if is_usb {
             DriveInterface::USB
-        } else if name.starts_with("nvme") {
+        } else if is_nvme {
             DriveInterface::NVMe
         } else if name.starts_with("vd") {
             DriveInterface::Virtual
@@ -102,22 +106,12 @@ pub fn discover_linux_drives() -> Vec<(DriveSummary, DriveHardwareInfo, Vec<Smar
         let mut usb_bridge_limited = false;
         let mut attrs = Vec::new();
         let mut in_standby = false;
-        let mut rotation_rate = read_sys_file(&sys_path.join("queue/rotational"))
-            .and_then(|s| s.parse::<u32>().ok())
-            .map(|rot| if rot == 0 { 0 } else { 5400 });
+        let mut smart_error: Option<String> = None;
+        let mut rotation_rate = Some(if is_rotational { 5400 } else { 0 });
 
-        // Query smartctl without waking sleeping HDDs (`-n standby`)
-        if let Ok(output) = Command::new("smartctl")
-            .args(["-j", "-a", "-n", "standby", &device_path])
-            .output()
-        {
-            let code = output.status.code().unwrap_or(0);
-            if let Some(parsed) = parse_smartctl_json(
-                &normalize_drive_id("node-local", &device_path, &serial),
-                &now_str,
-                &output.stdout,
-                code,
-            ) {
+        let initial_id = normalize_drive_id("node-local", &device_path, &serial);
+        match query_smartctl(&device_path, is_rotational, is_nvme, &initial_id, &now_str) {
+            SmartQueryOutcome::Parsed(parsed) => {
                 if let Some(m) = parsed.model {
                     model = m;
                 }
@@ -138,19 +132,30 @@ pub fn discover_linux_drives() -> Vec<(DriveSummary, DriveHardwareInfo, Vec<Smar
                 }
                 in_standby = parsed.in_standby;
                 supports_smart = parsed.supports_smart;
+                smart_error = parsed.error_message;
                 if parsed.temp_current_c.is_some() {
                     temp_c = parsed.temp_current_c;
                 }
                 power_on_hours = parsed.power_on_hours;
                 total_bytes_written = parsed.total_bytes_written;
                 attrs = parsed.attributes;
-            } else if is_usb {
-                supports_smart = false;
-                usb_bridge_limited = true;
+                if is_usb && !supports_smart && attrs.is_empty() {
+                    usb_bridge_limited = true;
+                }
             }
-        } else if is_usb {
-            supports_smart = false;
-            usb_bridge_limited = true;
+            SmartQueryOutcome::BinaryMissing => {
+                supports_smart = false;
+                smart_error = Some(
+                    "smartctl not found; install smartmontools on the host to read S.M.A.R.T. counters."
+                        .to_string(),
+                );
+            }
+            SmartQueryOutcome::NoOutput => {
+                supports_smart = false;
+                if is_usb {
+                    usb_bridge_limited = true;
+                }
+            }
         }
 
         if interface == DriveInterface::SATA && name.starts_with("sd") && is_usb {
@@ -171,6 +176,36 @@ pub fn discover_linux_drives() -> Vec<(DriveSummary, DriveHardwareInfo, Vec<Smar
                     .to_string(),
                 None,
             )
+        } else if let Some(err) = &smart_error {
+            if !supports_smart && attrs.is_empty() {
+                (
+                    None,
+                    Some(100),
+                    format!(
+                        "Unable to read S.M.A.R.T. on {}: {}. Ensure smartmontools is installed and scu-agent has block-device access (privileged: true in Docker or root/CAP_SYS_RAWIO in systemd).",
+                        device_path, err
+                    ),
+                    None,
+                )
+            } else {
+                let eval = evaluate_drive_health(
+                    interface,
+                    supports_smart,
+                    &attrs,
+                    temp_c,
+                    power_on_hours,
+                );
+                (
+                    if supports_smart {
+                        Some(eval.health_pct)
+                    } else {
+                        None
+                    },
+                    Some(eval.performance_pct),
+                    eval.status_text,
+                    eval.estimated_days_left,
+                )
+            }
         } else {
             let eval = evaluate_drive_health(
                 interface,
@@ -242,6 +277,8 @@ pub fn discover_linux_drives() -> Vec<(DriveSummary, DriveHardwareInfo, Vec<Smar
             form_factor,
             bus_detail: if in_standby {
                 "smartctl -n standby (sleeping)".to_string()
+            } else if let Some(err) = smart_error {
+                format!("smartctl error: {}", err)
             } else {
                 "/sys/block + smartctl".to_string()
             },
@@ -257,6 +294,72 @@ pub fn discover_linux_drives() -> Vec<(DriveSummary, DriveHardwareInfo, Vec<Smar
     }
 
     out
+}
+
+enum SmartQueryOutcome {
+    Parsed(ParsedSmartData),
+    BinaryMissing,
+    NoOutput,
+}
+
+fn query_smartctl(
+    device_path: &str,
+    is_rotational: bool,
+    is_nvme: bool,
+    drive_id: &str,
+    now_str: &str,
+) -> SmartQueryOutcome {
+    let mut args = vec!["-j", "-a"];
+    // Never pass `-n standby` to SSDs or NVMe drives (some controllers misreport exit code 2).
+    if is_rotational {
+        args.push("-n");
+        args.push("standby");
+    }
+    args.push(device_path);
+
+    let first = match Command::new("smartctl").args(&args).output() {
+        Ok(output) => {
+            let code = output.status.code().unwrap_or(0);
+            parse_smartctl_json(drive_id, now_str, &output.stdout, code)
+        }
+        Err(_) => return SmartQueryOutcome::BinaryMissing,
+    };
+
+    if let Some(ref p) = first {
+        if has_useful_smart(p) {
+            return SmartQueryOutcome::Parsed(first.unwrap());
+        }
+    }
+
+    // Retry with explicit protocol hint (`-d sat` for SATA/USB bridges, `-d nvme` for NVMe).
+    let mut retry_args = vec!["-j", "-a", "-d", if is_nvme { "nvme" } else { "sat" }];
+    if is_rotational && !is_nvme {
+        retry_args.push("-n");
+        retry_args.push("standby");
+    }
+    retry_args.push(device_path);
+
+    if let Ok(output) = Command::new("smartctl").args(&retry_args).output() {
+        let code = output.status.code().unwrap_or(0);
+        if let Some(second) = parse_smartctl_json(drive_id, now_str, &output.stdout, code) {
+            if has_useful_smart(&second) {
+                return SmartQueryOutcome::Parsed(second);
+            }
+            return SmartQueryOutcome::Parsed(first.unwrap_or(second));
+        }
+    }
+
+    match first {
+        Some(p) => SmartQueryOutcome::Parsed(p),
+        None => SmartQueryOutcome::NoOutput,
+    }
+}
+
+fn has_useful_smart(data: &ParsedSmartData) -> bool {
+    data.in_standby
+        || !data.attributes.is_empty()
+        || data.temp_current_c.is_some()
+        || data.serial.is_some()
 }
 
 /// Samples basic read/write sector counters from `/proc/diskstats`.

@@ -29,7 +29,9 @@ services:
         source: /dev
         target: /dev
         read_only: true
-    # Required for smartctl / NVMe ioctl S.M.A.R.T. pass-through
+    # Required so Docker's device cgroup allows smartctl / NVMe ioctl S.M.A.R.T. access.
+    # For hardened setups, remove `privileged: true` and list explicit `devices:` entries below.
+    privileged: true
     cap_add:
       - SYS_RAWIO
       - SYS_ADMIN
@@ -70,6 +72,8 @@ x-casaos:
   category: Utilities
   author: Mustamar
   developer: Mustamar
+  icon: https://raw.githubusercontent.com/moesstudio/storage-check-up/main/apps/tauri/ui/public/app-icon.png
+  thumbnail: https://raw.githubusercontent.com/moesstudio/storage-check-up/main/apps/landing/assets/dashboard-preview.png
   title:
     en_us: Storage Check Up
   tagline:
