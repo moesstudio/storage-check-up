@@ -9,6 +9,7 @@ description = "Background wake-only telemetry daemon, Axum HTTPS/WSS sync server
 [dependencies]
 scu-core.workspace = true
 scu-store.workspace = true
+scu-platform.workspace = true
 axum.workspace = true
 tokio.workspace = true
 tower-http.workspace = true
@@ -25,3 +26,7 @@ tracing.workspace = true
 [dev-dependencies]
 tower = "0.5"
 http-body-util = "0.1"
+
+[[bin]]
+name = "scu-agent"
+path = "src/main.rs"

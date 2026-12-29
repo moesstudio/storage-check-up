@@ -34,6 +34,40 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
 
 const isTauri = () => typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
 
+let webAgentProbe: Promise<boolean> | null = null;
+
+async function isWebAgent(): Promise<boolean> {
+  if (isTauri() || typeof window === "undefined") return false;
+  if (!webAgentProbe) {
+    webAgentProbe = (async () => {
+      try {
+        const res = await fetch("/api/v1/health", { cache: "no-store" });
+        if (!res.ok) return false;
+        const data = (await res.json()) as { service?: string };
+        return data?.service === "storage-check-up-agent";
+      } catch {
+        return false;
+      }
+    })();
+  }
+  return webAgentProbe;
+}
+
+async function webFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(text || `Agent HTTP ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
 // --- Formatting helpers ---
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -605,16 +639,24 @@ let memNodes = [...SEED_NODES];
 
 export async function listNodes(): Promise<RemoteNode[]> {
   if (isTauri()) return tauriInvoke("list_remote_nodes");
+  if (await isWebAgent()) return webFetch<RemoteNode[]>("/api/web/nodes");
   return [...memNodes];
 }
 
 export async function listDrives(nodeId?: string | null): Promise<DriveSummary[]> {
   if (isTauri()) return tauriInvoke("list_drives", { nodeId: nodeId ?? null });
+  if (await isWebAgent()) {
+    const q = nodeId ? `?node_id=${encodeURIComponent(nodeId)}` : "";
+    return webFetch<DriveSummary[]>(`/api/web/drives${q}`);
+  }
   return nodeId ? SEED_DRIVES.filter((d) => d.node_id === nodeId) : [...SEED_DRIVES];
 }
 
 export async function getDriveOverview(driveId: string): Promise<DriveOverview> {
   if (isTauri()) return tauriInvoke("get_drive_overview", { driveId });
+  if (await isWebAgent()) {
+    return webFetch<DriveOverview>(`/api/web/drives/${encodeURIComponent(driveId)}/overview`);
+  }
   const drive = SEED_DRIVES.find((d) => d.id === driveId) ?? SEED_DRIVES[0];
   const attrs = SEED_ATTRS[drive.id] ?? [];
   const deductions = attrs
@@ -641,16 +683,27 @@ export async function getDriveOverview(driveId: string): Promise<DriveOverview> 
 
 export async function getSmartAttributes(driveId: string): Promise<SmartAttribute[]> {
   if (isTauri()) return tauriInvoke("get_smart_attributes", { driveId });
+  if (await isWebAgent()) {
+    return webFetch<SmartAttribute[]>(`/api/web/drives/${encodeURIComponent(driveId)}/smart`);
+  }
   return [...(SEED_ATTRS[driveId] ?? [])];
 }
 
 export async function getDriveInfo(driveId: string): Promise<DriveHardwareInfo> {
   if (isTauri()) return tauriInvoke("get_drive_info", { driveId });
+  if (await isWebAgent()) {
+    return webFetch<DriveHardwareInfo>(`/api/web/drives/${encodeURIComponent(driveId)}/info`);
+  }
   return SEED_HW[driveId] ?? SEED_HW[SEED_DRIVES[0].id];
 }
 
 export async function getTemperatureHistory(driveId: string, range: string): Promise<TempSeries> {
   if (isTauri()) return tauriInvoke("get_temperature_history", { driveId, range });
+  if (await isWebAgent()) {
+    return webFetch<TempSeries>(
+      `/api/web/drives/${encodeURIComponent(driveId)}/temperature?range=${encodeURIComponent(range)}`
+    );
+  }
   const drive = SEED_DRIVES.find((d) => d.id === driveId);
   if (!drive || drive.temp_current_c === null) {
     return {
@@ -695,6 +748,9 @@ export async function getTemperatureHistory(driveId: string, range: string): Pro
 
 export async function getPerformanceStream(driveId: string): Promise<PerfSnapshot> {
   if (isTauri()) return tauriInvoke("get_performance_stream", { driveId });
+  if (await isWebAgent()) {
+    return webFetch<PerfSnapshot>(`/api/web/drives/${encodeURIComponent(driveId)}/performance`);
+  }
   const drive = SEED_DRIVES.find((d) => d.id === driveId) ?? SEED_DRIVES[0];
   const baseRead = drive.interface === "NVMe" ? 1850 : drive.interface === "SATA" ? 460 : 280;
   const baseWrite = drive.interface === "NVMe" ? 1220 : drive.interface === "SATA" ? 390 : 190;
@@ -738,6 +794,13 @@ export async function startSurfaceTest(
       mode,
       confirmSerialLast4: confirmSerialLast4 ?? null,
     });
+  }
+  if (await isWebAgent()) {
+    throw new Error(
+      mode === "read"
+        ? "Surface Read Scans run in the desktop app or via the S.M.A.R.T. Self-Test tab on headless NAS."
+        : "Destructive surface write tests are disabled in Web/NAS browser mode for safety."
+    );
   }
   const drive = SEED_DRIVES.find((d) => d.id === driveId);
   if (!drive) throw new Error("Drive not found.");
@@ -793,6 +856,12 @@ export async function runSmartSelfTest(
   testKind: SelfTestKind
 ): Promise<SelfTestStatus> {
   if (isTauri()) return tauriInvoke("run_smart_selftest", { driveId, testKind });
+  if (await isWebAgent()) {
+    return webFetch<SelfTestStatus>(`/api/web/drives/${encodeURIComponent(driveId)}/selftest`, {
+      method: "POST",
+      body: JSON.stringify({ test_kind: testKind }),
+    });
+  }
   const drive = SEED_DRIVES.find((d) => d.id === driveId) ?? SEED_DRIVES[0];
   const nvme = drive.interface === "NVMe";
   const status: SelfTestStatus = {
@@ -814,11 +883,18 @@ export async function runSmartSelfTest(
 
 export async function listAlertRules(): Promise<AlertRule[]> {
   if (isTauri()) return tauriInvoke("list_alert_rules");
+  if (await isWebAgent()) return webFetch<AlertRule[]>("/api/web/alerts");
   return [...memRules];
 }
 
 export async function saveAlertRule(input: AlertRuleInput): Promise<AlertRule> {
   if (isTauri()) return tauriInvoke("save_alert_rule", { input });
+  if (await isWebAgent()) {
+    return webFetch<AlertRule>("/api/web/alerts", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
   if (input.metric === "temp" && input.warn_threshold >= input.critical_threshold) {
     throw new Error("Warning threshold must be strictly lower than critical threshold.");
   }
@@ -853,6 +929,14 @@ export async function listLogEvents(
       severity: severity ?? null,
     });
   }
+  if (await isWebAgent()) {
+    const params = new URLSearchParams();
+    if (nodeId) params.set("node_id", nodeId);
+    if (driveId) params.set("drive_id", driveId);
+    if (severity) params.set("severity", severity);
+    const qs = params.toString();
+    return webFetch<LogEvent[]>(`/api/web/logs${qs ? `?${qs}` : ""}`);
+  }
   return memLogs.filter((l) => {
     if (nodeId && l.node_id !== nodeId) return false;
     if (driveId && l.drive_id !== driveId) return false;
@@ -863,6 +947,13 @@ export async function listLogEvents(
 
 export async function ackLogs(ids: string[]): Promise<number> {
   if (isTauri()) return tauriInvoke("ack_logs", { ids });
+  if (await isWebAgent()) {
+    const res = await webFetch<{ updated: number }>("/api/web/logs/ack", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    });
+    return res.updated;
+  }
   let count = 0;
   memLogs = memLogs.map((l) => {
     if (ids.includes(l.id) && !l.acknowledged) {
@@ -876,6 +967,9 @@ export async function ackLogs(ids: string[]): Promise<number> {
 
 export async function generatePairingQr(): Promise<PairingQrPayload> {
   if (isTauri()) return tauriInvoke("generate_pairing_qr");
+  if (await isWebAgent()) {
+    return webFetch<PairingQrPayload>("/api/web/pairing/qr", { method: "POST" });
+  }
   const code = "SCU-7K92M4P1";
   return {
     pairing_code: code,
@@ -909,6 +1003,12 @@ export async function pairRemoteNode(qrPayload: string): Promise<RemoteNode> {
 
 export async function exportReport(req: ExportRequest): Promise<ExportResult> {
   if (isTauri()) return tauriInvoke("export_report", { req });
+  if (await isWebAgent()) {
+    return webFetch<ExportResult>("/api/web/export", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
   const targetDrives = req.drive_id
     ? SEED_DRIVES.filter((d) => d.id === req.drive_id)
     : SEED_DRIVES;

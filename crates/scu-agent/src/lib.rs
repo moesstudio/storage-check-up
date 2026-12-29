@@ -143,4 +143,108 @@ mod tests {
         assert!(dispatcher.allow_dispatch("rule-1"));
         assert!(!dispatcher.allow_dispatch("rule-1"));
     }
+
+    #[tokio::test]
+    async fn web_dashboard_api_and_health_endpoint_work() {
+        let store = Store::open_in_memory().unwrap();
+        store.seed_demo_if_empty().unwrap();
+        let pairing = PairingManager::new("http://192.168.1.10:7420", "ed25519:nas");
+        let (tx, _) = broadcast::channel(16);
+        let state = AgentState::new(store, pairing, tx);
+        let app = build_router(state);
+
+        // 1. Public healthcheck for Docker/CasaOS & UI auto-detection
+        let health = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(health.status(), StatusCode::OK);
+        let health_bytes = health.into_body().collect().await.unwrap().to_bytes();
+        let health_json: serde_json::Value = serde_json::from_slice(&health_bytes).unwrap();
+        assert_eq!(health_json["service"], "storage-check-up-agent");
+        assert_eq!(health_json["drives_count"], 4);
+
+        // 2. Web drive listing
+        let drives_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/web/drives")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(drives_res.status(), StatusCode::OK);
+        let drives_bytes = drives_res.into_body().collect().await.unwrap().to_bytes();
+        let drives_json: serde_json::Value = serde_json::from_slice(&drives_bytes).unwrap();
+        assert_eq!(drives_json.as_array().unwrap().len(), 4);
+
+        // 3. Invalid alert threshold returns 400
+        let bad_rule = serde_json::json!({
+            "metric": "temp",
+            "warn_threshold": 65.0,
+            "critical_threshold": 55.0,
+            "channels": ["os_notify"],
+            "enabled": true
+        });
+        let bad_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/web/alerts")
+                    .header("content-type", "application/json")
+                    .body(Body::from(bad_rule.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
+
+        // 4. Pairing QR generation
+        let qr_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/web/pairing/qr")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(qr_res.status(), StatusCode::OK);
+
+        // 5. Masked report export preview
+        let export_body = serde_json::json!({
+            "drive_id": null,
+            "format": "json",
+            "mask_serials": true,
+            "dest_path": "nas-report.json"
+        });
+        let exp_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/web/export")
+                    .header("content-type", "application/json")
+                    .body(Body::from(export_body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(exp_res.status(), StatusCode::OK);
+        let exp_bytes = exp_res.into_body().collect().await.unwrap().to_bytes();
+        let exp_json: serde_json::Value = serde_json::from_slice(&exp_bytes).unwrap();
+        assert_eq!(exp_json["serials_masked"], true);
+        assert!(exp_json["preview"].as_str().unwrap().contains("****"));
+    }
 }

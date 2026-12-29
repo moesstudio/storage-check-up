@@ -17,6 +17,7 @@ pub mod linux;
 
 pub mod hotplug;
 pub mod mobile;
+pub mod smartctl;
 pub mod surface;
 
 #[derive(Clone)]
@@ -98,13 +99,19 @@ impl StorageBackend for HostStorageBackend {
         fresh
     }
 
-    fn read_performance_sample(&self, _drive_id: &str) -> Option<PerformanceSample> {
+    fn read_performance_sample(&self, drive_id: &str) -> Option<PerformanceSample> {
         #[cfg(target_os = "macos")]
         {
+            let _ = drive_id;
             return macos::sample_disk_io();
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
         {
+            return linux::sample_disk_io(drive_id);
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            let _ = drive_id;
             None
         }
     }

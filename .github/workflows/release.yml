@@ -180,9 +180,47 @@ jobs:
           name: release-android
           path: storage-check-up-android-universal.apk
 
+  build-nas-agent:
+    name: Build (nas-agent-linux-x64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Build frontend UI for embedded Web Dashboard
+        run: |
+          npm --prefix apps/tauri/ui ci
+          npm --prefix apps/tauri/ui run build
+
+      - name: Build headless scu-agent binary
+        run: cargo build --release -p scu-agent --bin scu-agent --target x86_64-unknown-linux-gnu
+
+      - name: Package Debian 13 CLI / CasaOS NAS archive
+        run: |
+          mkdir -p dist-nas/ui
+          cp target/x86_64-unknown-linux-gnu/release/scu-agent dist-nas/scu-agent
+          cp -r apps/tauri/ui/dist/* dist-nas/ui/
+          cp deploy/systemd/scu-agent.service dist-nas/scu-agent.service
+          cp deploy/install-debian-nas.sh dist-nas/install-debian-nas.sh
+          chmod +x dist-nas/install-debian-nas.sh dist-nas/scu-agent
+          cp LICENSE README.md dist-nas/
+          tar -czf storage-check-up-nas-agent-linux-x64.tar.gz -C dist-nas .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-nas-agent
+          path: storage-check-up-nas-agent-linux-x64.tar.gz
+
   publish:
     name: Publish Release
-    needs: [build-desktop, build-android]
+    needs: [build-desktop, build-android, build-nas-agent]
     if: always() && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:

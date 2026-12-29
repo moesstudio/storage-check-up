@@ -1,0 +1,81 @@
+name: storage-check-up
+
+services:
+  storage-check-up:
+    container_name: storage-check-up
+    image: ghcr.io/moesstudio/storage-check-up-agent:latest
+    # To build locally on your Debian 13 NAS, uncomment below and run `docker compose up -d --build`:
+    # build:
+    #   context: ../..
+    #   dockerfile: deploy/docker/Dockerfile
+    restart: unless-stopped
+    ports:
+      - target: 7420
+        published: "7420"
+        protocol: tcp
+    environment:
+      - SCU_BIND_ADDR=0.0.0.0:7420
+      - SCU_DB_PATH=/data/scu.db
+      - SCU_WEB_DIR=/app/ui
+      - SCU_POLL_SECS=30
+      - SCU_RETENTION_DAYS=90
+      # Optional: set to your NAS LAN URL so QR pairing encodes the reachable address
+      # - SCU_ENDPOINT_URL=http://192.168.1.50:7420
+    volumes:
+      - type: bind
+        source: /DATA/AppData/storage-check-up
+        target: /data
+      - type: bind
+        source: /dev
+        target: /dev
+        read_only: true
+    # Required for smartctl / NVMe ioctl S.M.A.R.T. pass-through
+    cap_add:
+      - SYS_RAWIO
+      - SYS_ADMIN
+    # Alternatively, map specific disks only:
+    # devices:
+    #   - /dev/sda:/dev/sda:r
+    #   - /dev/nvme0n1:/dev/nvme0n1:r
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7420/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    x-casaos:
+      ports:
+        - container: "7420"
+          description:
+            en_us: Web Dashboard & Mobile Pairing API
+      volumes:
+        - container: /data
+          description:
+            en_us: SQLite WAL telemetry database
+        - container: /dev
+          description:
+            en_us: Read-only block device access for S.M.A.R.T. checks
+      envs:
+        - container: SCU_POLL_SECS
+          description:
+            en_us: Polling interval in seconds (HDD standby-safe via smartctl -n standby)
+        - container: SCU_ENDPOINT_URL
+          description:
+            en_us: Reachable NAS URL encoded in mobile pairing QR codes
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: storage-check-up
+  category: Utilities
+  author: Mustamar
+  developer: Mustamar
+  title:
+    en_us: Storage Check Up
+  tagline:
+    en_us: Lightweight Rust S.M.A.R.T. & disk health monitor for NAS
+  description:
+    en_us: Standby-safe disk health monitoring, transparent S.M.A.R.T. deductions, thermal history, Discord/Telegram/ntfy alerts, and QR pairing to desktop & mobile apps.
+  index: /
+  port_map: "7420"
+  scheme: http

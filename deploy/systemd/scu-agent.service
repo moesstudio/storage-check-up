@@ -1,0 +1,25 @@
+[Unit]
+Description=Storage Check Up Headless NAS Agent
+Documentation=https://github.com/moesstudio/storage-check-up
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/storage-check-up/scu-agent
+StateDirectory=storage-check-up
+Environment=SCU_BIND_ADDR=0.0.0.0:7420
+Environment=SCU_DB_PATH=/var/lib/storage-check-up/scu.db
+Environment=SCU_WEB_DIR=/opt/storage-check-up/ui
+Environment=SCU_POLL_SECS=30
+Environment=SCU_RETENTION_DAYS=90
+# Uncomment and replace with your NAS IP for QR mobile pairing:
+# Environment=SCU_ENDPOINT_URL=http://192.168.1.50:7420
+CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN
+AmbientCapabilities=CAP_SYS_RAWIO CAP_SYS_ADMIN
+NoNewPrivileges=true
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
